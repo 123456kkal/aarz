@@ -4,8 +4,6 @@ on:
   push:
     branches:
       - work/iisland-transfer-inspect-20261229
-    paths:
-      - .github/workflows/iisland-inspect.yml
   workflow_dispatch:
 
 permissions:
