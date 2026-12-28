@@ -1,0 +1,85 @@
+name: iIsland source inspection
+
+on:
+  push:
+    branches:
+      - work/iisland-transfer-inspect-20261229
+    paths:
+      - .github/workflows/iisland-inspect.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inspect-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+      - name: Verify and extract project archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p work
+          unzip -t iIsland-1.6.0-alpha.zip | tee work/zip-test.txt
+          unzip -q iIsland-1.6.0-alpha.zip -d work/extracted
+          {
+            echo "ZIP integrity: PASS"
+            echo "Archive size: $(stat -c%s iIsland-1.6.0-alpha.zip) bytes"
+            echo
+            echo "Extracted files:"
+            find work/extracted -type f -printf '%P\n' | sort
+          } | tee work/inspection.txt
+          zip -qr work/iIsland-source.zip work/extracted
+      - name: Build Android project when Gradle project is present
+        shell: bash
+        run: |
+          set +e
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses >/dev/null 2>&1
+            "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.1" >/dev/null 2>&1
+          fi
+          ROOT="$(find work/extracted -type f \\( -name gradlew -o -name build.gradle -o -name build.gradle.kts \\) -printf '%h\n' | head -n1)"
+          if [ -z "$ROOT" ]; then
+            echo "No Gradle build entrypoint found; source inspection only." | tee -a work/inspection.txt
+            exit 0
+          fi
+          if [ -f "$ROOT/gradlew" ]; then
+            chmod +x "$ROOT/gradlew"
+            (cd "$ROOT" && ./gradlew --no-daemon assembleDebug) >work/build.log 2>&1
+            RESULT=$?
+          else
+            (cd "$ROOT" && gradle --no-daemon assembleDebug) >work/build.log 2>&1
+            RESULT=$?
+          fi
+          cat work/build.log
+          if [ "$RESULT" -eq 0 ]; then
+            echo "Gradle build: PASS" | tee -a work/inspection.txt
+          else
+            echo "Gradle build: FAIL (exit $RESULT); see build.log" | tee -a work/inspection.txt
+          fi
+          exit 0
+      - name: Upload source, report, and APK outputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iIsland-inspection-${{ github.run_number }}
+          path: |
+            work/iIsland-source.zip
+            work/inspection.txt
+            work/zip-test.txt
+            work/build.log
+            work/extracted/**/build/outputs/apk/debug/*.apk
+          if-no-files-found: warn
+          retention-days: 7
